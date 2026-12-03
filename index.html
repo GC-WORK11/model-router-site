@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Working-Set Routing — memory-constrained MoE inference, measured honestly</title>
+<meta name="description" content="Four dual-T4 experiments on expert pruning, fusion, router recovery and exact-output paging in OLMoE-1B-7B. −53.7% VRAM, 1.08× throughput, joint target missed — published with the fail-marks in.">
+<style>
+@font-face{font-family:'Newsreader';src:url('./newsreader-latin-normal.woff2') format('woff2');font-weight:200 800;font-style:normal}
+@font-face{font-family:'Newsreader';src:url('./newsreader-latin-italic.woff2') format('woff2');font-weight:200 800;font-style:italic}
+@font-face{font-family:'Space Grotesk';src:url('./spacegrotesk-latin-0.woff2') format('woff2');font-weight:300 700}
+@font-face{font-family:'JetBrains Mono';src:url('./jetbrains-latin-0.woff2') format('woff2');font-weight:100 800}
+:root{--paper:#FCFCFA;--ink:#16181D;--soft:#5C6470;--faint:#9AA1AB;--blue:#2952E3;--hair:#E4E1D8;--pastel:#DCE7FD;--fail:#FCEBD2}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{background:var(--paper);color:var(--ink);font-family:'Newsreader',serif;font-size:19px;line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:720px;margin:0 auto;padding:0 24px}
+header{padding:88px 0 40px}
+.kicker{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:28px}
+h1{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(34px,5.4vw,52px);line-height:1.06;letter-spacing:-.02em}
+h1 .hl{background:linear-gradient(transparent 55%,var(--pastel) 55%);padding:0 2px}
+.sub{font-style:italic;color:var(--soft);font-size:21px;margin-top:20px;max-width:560px}
+.byline{margin-top:28px;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--faint)}
+.byline a{color:var(--soft)}
+.stats{display:flex;gap:36px;flex-wrap:wrap;margin:56px 0 8px;border-top:1px solid var(--hair);padding-top:36px}
+.stat .v{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:40px;color:var(--blue);letter-spacing:-.02em}
+.stat .c{font-size:14px;color:var(--soft);max-width:150px;line-height:1.4;margin-top:4px;font-family:'Space Grotesk',sans-serif}
+section{padding:44px 0;border-top:1px solid var(--hair);margin-top:44px}
+h2{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink);margin-bottom:22px;display:flex;align-items:baseline;gap:12px}
+h2 .n{font-family:'JetBrains Mono',monospace;color:var(--faint);font-size:11px}
+p{margin-bottom:18px}
+p.lead{font-size:22px}
+.honest{background:var(--fail);border-radius:6px;padding:20px 22px;font-size:17px;margin:26px 0}
+.honest strong{font-family:'Space Grotesk',sans-serif;font-size:12px;letter-spacing:.1em;text-transform:uppercase;display:block;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-family:'Space Grotesk',sans-serif;font-size:13.5px;margin:22px 0}
+th{font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);text-align:left;padding:8px 10px;border-bottom:1px solid var(--ink)}
+td{padding:9px 10px;border-bottom:1px solid var(--hair);vertical-align:top}
+td.num{font-family:'JetBrains Mono',monospace;font-size:12.5px}
+.fail{color:#B45309;font-weight:600}
+.pass{color:#047857;font-weight:600}
+.bars{margin:26px 0}
+.bar-row{display:grid;grid-template-columns:110px 1fr 70px;gap:14px;align-items:center;margin-bottom:12px;font-family:'Space Grotesk',sans-serif;font-size:13px}
+.bar-track{height:10px;background:var(--hair);border-radius:5px;overflow:hidden}
+.bar-fill{height:100%;border-radius:5px;background:var(--blue)}
+.bar-fill.miss{background:#D97706}
+.bar-row .pct{font-family:'JetBrains Mono',monospace;font-size:12px;text-align:right}
+ul.methods{list-style:none;margin:18px 0}
+ul.methods li{padding:16px 0;border-bottom:1px solid var(--hair);display:grid;grid-template-columns:34px 1fr;gap:14px}
+ul.methods .letter{font-family:'Space Grotesk',sans-serif;font-weight:700;width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--paper);display:flex;align-items:center;justify-content:center;font-size:12px;margin-top:3px}
+ul.methods h3{font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:600;margin-bottom:4px}
+ul.methods p{font-size:16.5px;margin:0;color:var(--soft)}
+footer{border-top:1px solid var(--hair);margin-top:44px;padding:40px 0 80px;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--faint)}
+footer a{color:var(--soft)}
+a{color:var(--blue);text-decoration:none;border-bottom:1px solid transparent}
+a:hover{border-bottom-color:var(--blue)}
+.dl{display:inline-flex;align-items:center;gap:10px;font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:14px;background:var(--ink);color:var(--paper);padding:12px 22px;border-radius:8px;margin-top:8px}
+.dl:hover{background:var(--blue);color:#fff;border:none}
+.sys{font-family:'JetBrains Mono',monospace;font-size:12.5px;color:var(--soft);background:#F4F3EE;border-radius:6px;padding:16px 18px;line-height:1.8;margin:18px 0}
+.sys b{color:var(--ink);font-weight:600}
+@media(max-width:560px){.bar-row{grid-template-columns:80px 1fr 56px}.stats{gap:22px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<div class="kicker">Exploratory systems report · v1.0 · July 2026</div>
+<h1>Working-Set Routing for <span class="hl">memory-constrained</span> MoE inference.</h1>
+<p class="sub">What four dual-T4 experiments reveal about expert pruning, expert fusion, router recovery, and exact-output paging in OLMoE-1B-7B.</p>
+<div class="byline">Govinda Chauhan · IIT Patna BS, Computer Science &amp; Data Analytics · <a href="mailto:govindasince2004@gmail.com">govindasince2004@gmail.com</a></div>
+<div class="stats">
+<div class="stat"><div class="v">−53.7%</div><div class="c">VRAM footprint — 12.533 GB to 5.798 GB in the strongest hard-keep run</div></div>
+<div class="stat"><div class="v">1.08×</div><div class="c">suite throughput — 17.64 vs 16.31 tokens/s on the same run</div></div>
+<div class="stat"><div class="v">80.7%</div><div class="c">exploratory quality retained — custom within-run score, not a standard benchmark</div></div>
+</div>
+<a class="dl" href="./paper.pdf">Read the full working paper (PDF) ↓</a>
+</header>
+
+<section>
+<h2><span class="n">01</span> The question</h2>
+<p class="lead">A mixture-of-experts model already routes each token through a small subset of experts. OLMoE-1B-7B has roughly 7B total parameters while activating about 1B per token. I asked a different systems question: <em>can I keep only the likely working set resident, fetch more parameters when confidence falls, and still preserve the parent model's behavior?</em></p>
+<p>The analogy is virtual memory. A process does not load every disk page into RAM before it begins — it keeps a working set, faults in missing pages, and evicts under policy. PagedAttention applies this idea to KV-cache blocks. This study asks whether it can be applied to MoE expert weights, with the extra constraint that a wrong page prediction changes the computation itself.</p>
+</section>
+
+<section>
+<h2><span class="n">02</span> The honest result</h2>
+<div class="honest"><strong>The joint target was not achieved</strong>
+The acceptance rule was deliberately joint: quality retention ≥ 0.98, child VRAM ≤ 0.50 of parent, speed ≥ 3.0×. Only the VRAM bar passed in the strongest run. The result is still useful — static expert deletion is not a sufficient active-parameter runtime, and the failure map tells the next system exactly what it must combine.</div>
+<div class="bars">
+<div class="bar-row"><span>Quality ratio</span><div class="bar-track"><div class="bar-fill miss" style="width:80.65%"></div></div><span class="pct">0.807</span></div>
+<div class="bar-row"><span>VRAM ratio</span><div class="bar-track"><div class="bar-fill" style="width:46.26%"></div></div><span class="pct">0.463</span></div>
+<div class="bar-row"><span>Throughput</span><div class="bar-track"><div class="bar-fill miss" style="width:36%"></div></div><span class="pct">1.08×</span></div>
+</div>
+<p style="font-size:15px;color:var(--soft)">Bars show the strongest hard-keep run against joint targets of 0.98 quality, ≤0.50 VRAM, 3.0× throughput. Quality and speed miss; VRAM passes.</p>
+</section>
+
+<section>
+<h2><span class="n">03</span> Methods</h2>
+<ul class="methods">
+<li><div class="letter">A</div><div><h3>Routing-mass hard retention</h3><p>Forward hooks counted expert selections on calibration prompts; experts ranked by global routing mass. Top 28 or 32 retained, tensors and router rows sliced, non-router parameters frozen, router-only SGD recovery with early stopping and best-state restore.</p></div></li>
+<li><div class="letter">B</div><div><h3>Capacity-preserving expert fusion</h3><p>Expert weights fingerprinted on CPU, 64 experts clustered into 32 groups, tensors mass-weighted inside each cluster — preserving cold-expert information instead of deleting it — then router-only recovery after fusion.</p></div></li>
+<li><div class="letter">C</div><div><h3>Tiered exact-output paging</h3><p>A warm expert set on GPU plus an LRU home cache. Missing experts fetched rather than approximated, so output identity stays 1.0. Warm-set and LRU budgets varied; wall throughput, memory reduction, cache events recorded.</p></div></li>
+</ul>
+</section>
+
+<section>
+<h2><span class="n">04</span> Results table</h2>
+<table>
+<tr><th>Variant</th><th>Params</th><th>VRAM</th><th>Quality</th><th>Speed</th><th>Joint result</th></tr>
+<tr><td>Hard-keep-28, k=4</td><td class="num">3.160B</td><td class="num">5.798 GB (0.46×)</td><td class="num">0.8065</td><td class="num">1.08× suite</td><td class="fail">Fail: quality, speed</td></tr>
+<tr><td>Hard-keep-32, k=2/1</td><td class="num">3.563B</td><td class="num">6.549 GB (0.52×)</td><td class="num">0.6619</td><td class="num">1.03× decode</td><td class="fail">Fail: all bars</td></tr>
+<tr><td>Merge 64→32, k=8</td><td class="num">3.563B</td><td class="num">6.549 GB (0.52×)</td><td class="num">0.6314</td><td class="num">1.09× suite</td><td class="fail">Fail: all bars</td></tr>
+<tr><td>Exact-output paging</td><td class="num">full</td><td class="num">reduced</td><td class="num pass">1.0000 identity</td><td class="num">below parent</td><td class="fail">Fail: speed</td></tr>
+</table>
+<p>The exact-output branch is the telling one: perfect behavioral identity is affordable in memory but not in time — which means the missing piece is not correctness, it is prediction and asynchrony.</p>
+</section>
+
+<section>
+<h2><span class="n">05</span> System &amp; reproduction</h2>
+<div class="sys">
+<b>Parent checkpoint</b> — allenai/OLMoE-1B-7B-0924; 64 experts; 16 MoE layers; 6,784,944,128 measured parameters<br>
+<b>Hardware</b> — Kaggle; 2 × Tesla T4, 14.56 GB each<br>
+<b>Software</b> — PyTorch 2.10.0+cu128; Transformers; Accelerate; bitsandbytes; 4-bit loading path<br>
+<b>Evaluation suite</b> — 15 prompts across math, algorithms, backend, frontend, systems, debugging, safety<br>
+<b>Caution</b> — the quality score is a custom within-run heuristic, not MMLU/HumanEval/perplexity; used only to compare child with parent inside the same notebook version
+</div>
+</section>
+
+<section>
+<h2><span class="n">06</span> What the failure map says next</h2>
+<p>Static expert deletion is not a sufficient active-parameter runtime. The next system should combine <em>prompt-conditioned working sets</em>, <em>confidence-aware widening</em>, <em>asynchronous paging</em>, and <em>fused sparse kernels</em> — the exact four motions the evidence points at, no more.</p>
+<p style="color:var(--soft);font-size:16px">Status: working paper and engineering report. The experiments are real notebook runs; the central filtered-runtime hypothesis remains unproven. Not peer reviewed — published because a measured failure with a clean failure map is worth more than an unmeasured success.</p>
+</section>
+
+<footer>
+Govinda Chauhan · <a href="https://govinda-01.vercel.app">portfolio</a> · <a href="https://github.com/GC-WORK11">github</a> · <a href="https://ent-01.vercel.app">the ENT research</a> · paper: <a href="./paper.pdf">wsr working paper v1.0</a>
+</footer>
+</div>
+</body>
+</html>
